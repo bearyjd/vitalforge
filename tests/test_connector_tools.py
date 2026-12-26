@@ -398,3 +398,73 @@ def test_large_results_drop_the_oldest_workouts_or_fail():
         shaping.render({"metrics": "x" * 70_000})
 
 
+
+
+async def test_results_say_what_each_value_is(household):
+    async with connector(live_settings(household["token"]), household["transports"]) as client:
+        for name, arguments in (("data_status", {}), ("metric_history", {"metrics": ["vo2max", "training_load"]})):
+            result = json.loads((await call(client, name, arguments))[1])
+            assert "repeat an older estimate" in result["metrics"]["vo2max"]["description"], name
+            assert "not independent measurements" in result["metrics"]["training_load"]["description"], name
+            assert any("do not prove a new measurement" in note for note in result["notes"]), name
+
+
+async def test_anomaly_findings_carry_their_own_dates(household):
+    from shared.database import get_db
+    from vitalforge_dashboard.metrics import METRIC_TABLES
+
+    table, column = METRIC_TABLES["resting_hr"]
+    db = await get_db()
+    try:
+        await db.execute(
+            f"UPDATE [{table}] SET [{column}] = 90 WHERE person_id = ? AND date >= ?", (household["a"], _day(2))
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    async with connector(live_settings(household["token"]), household["transports"]) as client:
+        result = json.loads((await call(client, "compare_periods", {"days": 90}))[1])
+    finding = next(item for item in result["findings"] if item["metric"] == "resting_hr")
+    assert finding["period"] == {"start_date": _day(29), "end_date": _day(0), "days": 30}
+    assert finding["observations"] == {"count": 3, "first_date": _day(2), "last_date": _day(0)}
+
+
+async def test_the_accounts_own_goals_are_not_passed_on(household):
+    from shared.database import get_db
+    from vitalforge_dashboard.metrics import METRIC_TABLES
+
+    table, column = METRIC_TABLES["steps"]
+    db = await get_db()
+    try:
+        # Rising by one step a day, so the target is years away: behind, and it becomes the follow-up.
+        await db.execute(
+            f"UPDATE [{table}] SET [{column}] = ? - CAST(julianday(?) - julianday(date) AS INTEGER) WHERE person_id = ?",
+            (A_STEPS, _day(0), household["a"]),
+        )
+        await db.execute(
+            "INSERT INTO goals (user_id, metric, target_value, target_date, created_at) VALUES (?, 'steps', ?, ?, ?)",
+            (household["user"], A_STEPS * 3, _day(-5), _instant(0)),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    headers = {"Authorization": f"Bearer {household['token']}"}
+    async with httpx2.AsyncClient(transport=household["transports"]["dashboard"], base_url="http://d") as dashboard:
+        direct = (await dashboard.get("/p/primary/api/weekly-review", headers=headers)).json()
+    async with connector(live_settings(household["token"]), household["transports"]) as client:
+        text = (await call(client, "weekly_review"))[1]
+    result = json.loads(text)
+    assert direct["follow_up"]["kind"] == "goal", "without a goal follow-up this test proves nothing"
+    assert "goals" not in result
+    assert result["follow_up"]["kind"] != "goal"
+    assert str(A_STEPS * 3) not in text and "Review your" not in text
+
+
+def test_goal_follow_up_and_goal_notes_are_dropped():
+    review = {
+        "follow_up": {"kind": "goal", "text": "Review your Weight goal.", "metrics": ["weight"]},
+        "limitations": ["Descriptive only.", "Progress for your Weight goal could not be calculated and was skipped."],
+    }
+    result = shaping.weekly_review(review, FRESH, NOW)
+    assert result["follow_up"]["kind"] == "none"
+    assert result["limitations"] == ["Descriptive only."]

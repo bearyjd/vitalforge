@@ -19,6 +19,9 @@ logger = logging.getLogger("vitalforge_connector.access")
 
 HEADER = b"cf-access-jwt-assertion"
 KEYS_MAX_AGE = 3600.0
+# Refresh ahead of expiry, so one failed fetch doesn't leave us without keys.
+KEYS_REFRESH_AFTER = 2700.0
+FAILURE_RETRY_INTERVAL = 5.0
 # An unknown key id triggers a refetch (Cloudflare rotates keys), but no more
 # often than this, or forged tokens would make us hammer Cloudflare.
 REFETCH_INTERVAL = 60.0
@@ -44,6 +47,7 @@ class AccessVerifier:
         self._keys: dict[str, jwt.PyJWK] = {}
         self._fetched_at: float | None = None
         self._attempted_at: float | None = None
+        self._failed = False
         self._lock = asyncio.Lock()
 
     async def _fetch(self) -> None:
@@ -66,23 +70,31 @@ class AccessVerifier:
         self._keys, self._fetched_at = keys, time.monotonic()
 
     async def _key(self, kid: str) -> jwt.PyJWK:
-        def fresh() -> bool:
-            return self._fetched_at is not None and time.monotonic() - self._fetched_at < KEYS_MAX_AGE
+        def age() -> float:
+            return float("inf") if self._fetched_at is None else time.monotonic() - self._fetched_at
 
-        if fresh() and kid in self._keys:
+        # While another request is refreshing, still-valid keys are used without waiting.
+        if kid in self._keys and age() < (KEYS_MAX_AGE if self._lock.locked() else min(KEYS_REFRESH_AFTER, KEYS_MAX_AGE)):
             return self._keys[kid]
         async with self._lock:
-            if fresh() and kid in self._keys:
-                return self._keys[kid]
+            wanted = kid not in self._keys or age() >= min(KEYS_REFRESH_AFTER, KEYS_MAX_AGE)
+            wait = FAILURE_RETRY_INTERVAL if self._failed else REFETCH_INTERVAL
             now = time.monotonic()
-            if self._attempted_at is None or now - self._attempted_at >= REFETCH_INTERVAL:
+            if wanted and (self._attempted_at is None or now - self._attempted_at >= wait):
                 self._attempted_at = now
-                await self._fetch()
+                try:
+                    await self._fetch()
+                    self._failed = False
+                except KeysUnavailable:
+                    self._failed = True
             # Stale keys are never used: past KEYS_MAX_AGE without a good
             # refetch, requests are refused rather than checked against them.
-            if not fresh():
+            if age() >= KEYS_MAX_AGE:
                 raise KeysUnavailable
             if kid not in self._keys:
+                # After a failed fetch we can't tell a new key from a forged one.
+                if self._failed:
+                    raise KeysUnavailable
                 raise AccessDenied("unknown_key")
             return self._keys[kid]
 

@@ -17,8 +17,9 @@ ABOUT = (
     "Metric dates are Garmin calendar dates whose timezone is unknown; today may be incomplete."
 )
 
+# The description says what a value is: some metrics repeat an old estimate on every synced date.
 _METRIC_STATUS = (
-    "label", "unit", "expected_cadence", "latest_observation_date", "observed_days", "missing_days",
+    "label", "unit", "description", "expected_cadence", "latest_observation_date", "observed_days", "missing_days",
     "coverage_percent", "freshness", "completeness",
 )
 _EXERCISE = ("name", "garmin_category", "garmin_exercise", "sets", "reps", "seconds", "weight_kg", "rest_s")
@@ -82,7 +83,7 @@ def envelope(quality: dict, now: datetime, warnings: list[str], **content: objec
 def data_status(quality: dict, now: datetime) -> dict:
     return envelope(
         quality, now, warnings_for(quality, now),
-        period=pick(quality.get("period"), _PERIOD),
+        period=pick(quality.get("period"), _PERIOD), notes=quality.get("notes") or [],
         metrics={name: pick(metric, _METRIC_STATUS) for name, metric in (quality.get("metrics") or {}).items()},
     )
 
@@ -94,6 +95,10 @@ def _finding(finding: dict) -> dict:
     if dates:
         result["observations"] = {"count": len(dates), "first_date": min(dates), "last_date": max(dates)}
     return result
+
+
+# What the dashboard itself says when there is nothing to act on.
+_NO_FOLLOW_UP = {"kind": "none", "text": "Nothing stands out this week. Keep recording as usual.", "metrics": []}
 
 
 def weekly_review(review: dict, quality: dict, now: datetime) -> dict:
@@ -113,9 +118,11 @@ def weekly_review(review: dict, quality: dict, now: datetime) -> dict:
         changes=[change(item) for item in review.get("changes") or []],
         stable=[change(item) for item in review.get("stable") or []],
         findings=[_finding(item) for item in review.get("findings") or []],
-        follow_up=pick(review.get("follow_up"), ("kind", "text", "metrics")),
-        goals_note="Goals are not included: they belong to a person's own account, and this connector's account has none.",
-        limitations=review.get("limitations") or [],
+        # Goals belong to an account. A connector account that has some must not pass them on.
+        follow_up=_NO_FOLLOW_UP if (review.get("follow_up") or {}).get("kind") == "goal"
+        else pick(review.get("follow_up"), ("kind", "text", "metrics")),
+        goals_note="Goals are not included in this connector's results.",
+        limitations=[note for note in review.get("limitations") or [] if "goal" not in note.lower()],
     )
 
 
@@ -131,6 +138,11 @@ def compare_periods(report: dict, quality: dict, now: datetime) -> dict:
             "baseline": pick(item.get("baseline"), ("method", "n", "mean", "sample_sd", "lower", "upper")) or None,
         }
 
+    def finding(item: dict) -> dict:
+        # This report names its findings' dates differently from the weekly review.
+        dates = (item.get("evidence") or {}).get("recent_dates")
+        return _finding({**item, "period": report.get("findings_period"), "observation_dates": dates})
+
     readiness = report.get("readiness") or {}
     details = readiness.get("component_details") or {}
     return envelope(
@@ -138,7 +150,7 @@ def compare_periods(report: dict, quality: dict, now: datetime) -> dict:
         current_period=pick(report.get("current_period"), _PERIOD),
         previous_period=pick(report.get("previous_period"), _PERIOD),
         metrics={name: metric(item) for name, item in (report.get("metrics") or {}).items()},
-        findings=[_finding(item) for item in report.get("findings") or []],
+        findings=[finding(item) for item in report.get("findings") or []],
         readiness={
             **pick(readiness, ("score", "status", "freshness", "components", "explanation", "notes")),
             "component_details": {
@@ -164,6 +176,7 @@ def metric_history(package: dict, names: list[str], now: datetime) -> dict:
     return envelope(
         quality, now, warnings_for(quality, now, names), period=pick(package.get("period"), _PERIOD),
         values_format="[date, value] in the metric's unit; missing days are left out", metrics=metrics,
+        notes=quality.get("notes") or [],
     )
 
 

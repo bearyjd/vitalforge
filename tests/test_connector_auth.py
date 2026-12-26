@@ -221,3 +221,34 @@ async def test_the_official_mcp_client_can_connect():
             async with Client(streamable_http_client(f"https://{HOST}/mcp", http_client=http)) as client:
                 result = await client.call_tool("connection_check", {})
     assert "connected" in result.content[0].text
+
+
+async def test_a_failed_key_fetch_is_retried_after_seconds_not_a_minute(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(access_jwt.time, "monotonic", lambda: clock[0])
+    keys = KeysEndpoint()
+    keys.status = 500
+    async with connector(make_settings(), keys=keys) as client:
+        assert (await rpc(client, "tools/list")).status_code == 503
+        keys.status = 200
+        assert (await rpc(client, "tools/list")).status_code == 503  # still backing off
+        assert keys.calls == 1
+        clock[0] += access_jwt.FAILURE_RETRY_INTERVAL
+        assert (await rpc(client, "tools/list")).status_code == 200
+
+
+async def test_keys_refresh_early_and_old_ones_serve_until_they_expire(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(access_jwt.time, "monotonic", lambda: clock[0])
+    keys = KeysEndpoint()
+    async with connector(make_settings(), keys=keys) as client:
+        assert (await rpc(client, "tools/list")).status_code == 200
+        keys.status = 500
+        clock[0] += access_jwt.KEYS_REFRESH_AFTER
+        assert (await rpc(client, "tools/list")).status_code == 200  # refresh failed, old keys still good
+        assert keys.calls == 2
+        clock[0] += access_jwt.KEYS_MAX_AGE - access_jwt.KEYS_REFRESH_AFTER
+        assert (await rpc(client, "tools/list")).status_code == 503
+        keys.status = 200
+        clock[0] += access_jwt.FAILURE_RETRY_INTERVAL
+        assert (await rpc(client, "tools/list")).status_code == 200

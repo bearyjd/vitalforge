@@ -45,6 +45,9 @@ In Cloudflare Zero Trust:
 Then create the tunnel on the VitalForge host. Check that the Access application exists before
 the last command, which makes the address public:
 
+If `~/.cloudflared/cert.pem` already exists on this host, your other tunnels use it: skip the
+`login` line below and leave the file in place.
+
 ```bash
 cloudflared tunnel login
 cloudflared tunnel create vitalforge-connector
@@ -62,6 +65,16 @@ sudo chmod 400 /etc/vitalforge-connector/tunnel-credentials.json
 ```
 
 Fill in the angle brackets in `/etc/vitalforge-connector/cloudflared.yml`.
+
+Then remove the copies `cloudflared` left in your home directory:
+
+```bash
+rm ~/.cloudflared/<TUNNEL_ID>.json
+rm ~/.cloudflared/cert.pem   # only if the login above created it
+```
+
+`cert.pem` is not limited to this tunnel: whoever reads it can create tunnels and DNS routes in
+your zone.
 
 ## 2. Start in test mode and connect Claude
 
@@ -166,6 +179,8 @@ From a device with Tailscale off:
 4. In Cloudflare, delete the DNS name, then the tunnel, then the Access application, in that order,
    so the address is never public without its sign-in.
 5. Delete `/etc/vitalforge-connector` and the `CONNECTOR_` lines in `.env`.
+6. Check that `~/.cloudflared` holds no `<TUNNEL_ID>.json`, and no `cert.pem` that you created for
+   this connector.
 
 The connector makes no database changes, so there is nothing to roll back there.
 
