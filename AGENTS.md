@@ -56,6 +56,8 @@ shared/                   # imported by BOTH services as a real installed packag
                           # `(person_id, generation)` -> Garmin cache, not a singleton
 vitalforge_weight/        # port 8085 — weight entry PWA, writes to Garmin + weight_log table
 vitalforge_dashboard/     # port 8086 — reads synced metrics, runs sync.py + recommendations.py
+vitalforge_connector/     # port 8087, internal only — optional read-only MCP connector for Claude,
+                          # behind compose profile `connector`; calls the two services over HTTP
 nginx/nginx.conf          # optional reverse proxy for subdomain routing (not used by docker-compose*.yml directly)
 docker-compose.yml        # DEV — builds images from source (context: repo root, per-service Dockerfile)
 docker-compose.prod.yml   # PROD — pulls prebuilt images from Docker Hub / GHCR, no build step
@@ -164,6 +166,17 @@ docker-compose.prod.yml   # PROD — pulls prebuilt images from Docker Hub / GHC
   but stay in the `garmin_links` CHECK because SQLite cannot alter one (see the comment
   in `shared/database.py`).
 
+- **`vitalforge_connector/` is deliberately cut off from everything else.** It must not import
+  `shared/` or either service, mount the data volume, get `env_file: .env`, or publish a host
+  port (`tests/test_connector_boundary.py`). It reads VitalForge only through the `Route` enum in
+  `upstream.py`: fixed `GET` paths, with the profile from configuration, never from a tool
+  argument. This version is fixed to one configured profile rather than a choice at sign-in.
+  Its VitalForge account must be a plain user with `view` on that profile: admin tokens bypass
+  grants, so the connector refuses one. `shaping.py` copies fields by name, so a new report
+  field stays out until it is added there. A metric added to `METRIC_TABLES` must also be added
+  to `MetricName` in `tools.py`. Cloudflare Access is the sign-in and `access_jwt.py` re-checks
+  it on every request; never add a bypass. Setup: `docs/connector-runbook.md`.
+
 ## Verified run/build commands (from Dockerfile / README — do not invent alternatives)
 
 ```bash
@@ -185,12 +198,12 @@ rm -rf "$VF_TMP"      # when done (after Ctrl-C): the scratch DB and token dir a
 # that other tools (e.g. an LLM proxy, MCP servers) also use WILL downgrade packages like
 # starlette/jinja2 out from under them:
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -r vitalforge_weight/requirements.txt -r vitalforge_dashboard/requirements.txt
+pip install -r vitalforge_weight/requirements.txt -r vitalforge_dashboard/requirements.txt -r vitalforge_connector/requirements.txt
 pip install pytest pytest-asyncio httpx ruff playwright pytest-playwright pip-audit
 pip install -e .
 ruff check .
 pytest -q
-pip-audit -r vitalforge_weight/requirements.txt -r vitalforge_dashboard/requirements.txt
+pip-audit -r vitalforge_weight/requirements.txt -r vitalforge_dashboard/requirements.txt -r vitalforge_connector/requirements.txt
 
 # UI smoke tests (Playwright) — excluded from the default `pytest -q` run, see below:
 playwright install --with-deps chromium   # `--with-deps` needs apt; on non-apt systems
@@ -215,7 +228,7 @@ invocation — run `pytest -q -m playwright` as a genuinely separate process ins
 `.github/workflows/docker.yml` has a `test` job (`ruff check .`, then a "no scratch or tool-output files tracked" check, then
 `pytest -q`, then `pip-audit`, then a separate Playwright-browser-install step and `pytest -q -m
 playwright`) that gates `build-and-push` via `needs: test` — a failing lint, audit or
-test blocks the image push. **`pip-audit` is scoped to the two `requirements.txt` files,
+test blocks the image push. **`pip-audit` is scoped to the three `requirements.txt` files,
 not the installed environment**: it still resolves and audits their transitive
 dependencies (which is the point — `starlette` was transitive and unpinned until the
 PYSEC-2026-1942 bump), but an advisory in `pytest`/`ruff`/`playwright` must not block an

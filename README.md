@@ -458,6 +458,30 @@ cp .env.example .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
+### Claude connector (optional)
+
+`vitalforge_connector/` is a separate, read-only service that lets Claude read one person's
+trends when asked. It is off by default: a normal `docker compose up` does not start it.
+
+- **Sign-in:** Cloudflare Access protects its own public address and lets in one email. The
+  service checks that sign-in again on every request. The dashboard and weight service stay private.
+- **Data:** it calls existing `GET` routes with a view-only VitalForge account's token. It has no
+  data volume, no `.env`, no Garmin access, and no way to sync or write.
+- **One profile:** this version is fixed to one configured profile instead of offering a profile
+  choice at sign-in. No tool takes a person's name.
+- **Left out:** notes, tags, workout session names, goals and profile names.
+- **Keep in mind:** what Claude reads leaves your server and stays in that chat.
+
+| Tool | Returns |
+|---|---|
+| `data_status` | Last sync, latest dates and missing days per metric |
+| `weekly_review` | This week against last week, and what the rules flag |
+| `compare_periods` | Averages for 7, 30 or 90 days against the period before, plus readiness |
+| `metric_history` | Daily values for 1 to 5 metrics, up to 90 days |
+| `recent_workouts` | Strength sessions and imported activities, up to 30 days |
+
+Set it up with the [connector runbook](docs/connector-runbook.md).
+
 ### Update to latest
 
 ```bash

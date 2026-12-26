@@ -1,0 +1,11 @@
+# Exact pins, like the other services: the audited resolution is the one that
+# ships. starlette and uvicorn match the other two services on purpose -- CI
+# installs all three requirements files into one environment.
+mcp==2.4.1
+starlette==1.10.0
+uvicorn==0.54.0
+pydantic==2.14.4
+# The MCP SDK's own HTTP client; also used here to call VitalForge.
+httpx2==2.18.2
+# Verifies the Cloudflare Access assertion (RS256 needs the crypto extra).
+pyjwt[crypto]==2.15.1

@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r vitalforge_weight/requirements.txt -r vitalforge_dashboard/requirements.txt
+          pip install -r vitalforge_weight/requirements.txt -r vitalforge_dashboard/requirements.txt -r vitalforge_connector/requirements.txt
           pip install pytest pytest-asyncio httpx ruff playwright pytest-playwright pip-audit
           pip install -e .
 
@@ -56,7 +56,7 @@ jobs:
       # turns this red on a day nobody changed anything, and a red audit ahead
       # of `pytest` would mask the test signal for whoever is mid-change.
       #
-      # Scoped to the two requirements files rather than the whole installed
+      # Scoped to the three requirements files rather than the whole installed
       # environment, deliberately. pip-audit still resolves and audits their
       # TRANSITIVE dependencies -- which is what matters here, since starlette
       # was transitive until this commit -- but an advisory in pytest, ruff or
@@ -66,7 +66,8 @@ jobs:
         run: |
           pip-audit --progress-spinner off \
             -r vitalforge_weight/requirements.txt \
-            -r vitalforge_dashboard/requirements.txt
+            -r vitalforge_dashboard/requirements.txt \
+            -r vitalforge_connector/requirements.txt
 
       - name: Install Playwright browser
         run: playwright install --with-deps chromium
@@ -91,6 +92,8 @@ jobs:
             dockerfile: vitalforge_weight/Dockerfile
           - name: vitalforge-dashboard
             dockerfile: vitalforge_dashboard/Dockerfile
+          - name: vitalforge-connector
+            dockerfile: vitalforge_connector/Dockerfile
 
     steps:
       - name: Checkout

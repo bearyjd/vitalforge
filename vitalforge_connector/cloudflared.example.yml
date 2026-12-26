@@ -1,0 +1,18 @@
+# Tunnel config for the Claude connector only. Copy it outside the repo, fill in
+# the angle brackets, and point CONNECTOR_TUNNEL_CONFIG at the copy.
+# Runbook: docs/connector-runbook.md
+tunnel: <TUNNEL_ID>
+credentials-file: /etc/cloudflared/credentials.json
+
+ingress:
+  - hostname: <CONNECTOR_HOST>
+    path: ^/mcp$
+    service: http://vitalforge-connector:8087
+    originRequest:
+      # cloudflared checks the Access sign-in too, before the connector does.
+      access:
+        required: true
+        teamName: <TEAM_NAME>
+        audTag:
+          - <ACCESS_AUD>
+  - service: http_status:404

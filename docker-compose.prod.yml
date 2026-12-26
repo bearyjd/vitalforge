@@ -30,5 +30,55 @@ services:
       - .env
     restart: unless-stopped
 
+  # Optional read-only Claude connector. Off unless started with
+  # `--profile connector`; set it up with docs/connector-runbook.md.
+  # No host port, no data volume and no .env: it gets only the values below.
+  vitalforge-connector:
+    profiles: ["connector"]
+    image: bearyj/vitalforge-connector:latest
+    environment:
+      CONNECTOR_MODE: ${CONNECTOR_MODE:-test}
+      CONNECTOR_HOST: ${CONNECTOR_HOST:-}
+      CONNECTOR_ALLOWED_EMAIL: ${CONNECTOR_ALLOWED_EMAIL:-}
+      CONNECTOR_ACCESS_TEAM: ${CONNECTOR_ACCESS_TEAM:-}
+      CONNECTOR_ACCESS_AUD: ${CONNECTOR_ACCESS_AUD:-}
+      CONNECTOR_PROFILE_SLUG: ${CONNECTOR_PROFILE_SLUG:-}
+      CONNECTOR_TOKEN_FILE: /run/secrets/connector_token
+    secrets:
+      - connector_token
+    networks:
+      - default
+      - connector-edge
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # Reaches the connector only: it is not on the network the other services use.
+  connector-tunnel:
+    profiles: ["connector"]
+    image: cloudflare/cloudflared:2026.12.2
+    command: ["tunnel", "--no-autoupdate", "--config", "/etc/cloudflared/config.yml", "run"]
+    volumes:
+      - ${CONNECTOR_TUNNEL_CONFIG:-/dev/null}:/etc/cloudflared/config.yml:ro
+      - ${CONNECTOR_TUNNEL_CREDENTIALS:-/dev/null}:/etc/cloudflared/credentials.json:ro
+    networks:
+      - connector-edge
+    depends_on:
+      vitalforge-connector:
+        condition: service_healthy
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+networks:
+  connector-edge:
+
+secrets:
+  # /dev/null until live mode: test mode needs no token.
+  connector_token:
+    file: ${CONNECTOR_TOKEN_FILE:-/dev/null}
+
 volumes:
   vitalforge-data:
