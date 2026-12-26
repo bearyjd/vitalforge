@@ -29,7 +29,7 @@ _SYNTHETIC_DI_REFRESH_TOKEN = "test-refresh-token"
 
 
 def test_installed_garminconnect_version_matches_tokenstore_contract():
-    """The token-store assertions below are deliberately pinned to 0.3.20.
+    """The token-store assertions below are deliberately pinned to 0.3.23.
 
     A dependency upgrade must explicitly re-validate this contract instead of
     silently inheriting assertions written for an older client. Re-validated
@@ -41,8 +41,14 @@ def test_installed_garminconnect_version_matches_tokenstore_contract():
     round trip, directory -> garmin_tokens.json, resume without credentials)
     pass unchanged on the installed 0.3.20. 0.3.19 split ``garminconnect.client``
     into a package, but ``token_file_path`` and ``Client`` stay importable from it.
+    Re-validated for 0.3.20 -> 0.3.23 by comparing the installed sources: the
+    file name, format and 0600 mode are unchanged. dump() now sets the directory
+    to 0700 only if it created it or it holds nothing but token files, which a
+    generation directory does (and _ensure_token_dir sets 0700 itself). After a
+    401, a refused token refresh now raises an authentication error instead of
+    being swallowed; see test_refused_refresh_after_401_is_an_auth_failure.
     """
-    assert version("garminconnect") == "0.3.20"
+    assert version("garminconnect") == "0.3.23"
 
 
 def test_garmin_constructor_accepts_email_and_password():
@@ -69,7 +75,7 @@ def test_garmin_client_has_no_garth_attribute():
 
 
 def test_directory_tokenstore_uses_garmin_tokens_json(tmp_path):
-    """garminconnect (0.3.11 through 0.3.20) maps a directory to one fixed token filename.
+    """garminconnect (0.3.11 through 0.3.23) maps a directory to one fixed token filename.
 
     Phase 3 must give each linked person a distinct directory, rather than
     inventing a filename or sharing the deployment-wide legacy directory.
@@ -166,9 +172,11 @@ def test_exercise_categories_are_available_for_model_validation():
     # A representative spread of the categories Cadence actually emits.
     for category in ("BENCH_PRESS", "SQUAT", "DEADLIFT", "PLANK", "CARRY", "PULL_UP"):
         assert category in CATEGORIES
-    # UNKNOWN is deliberately NOT a category in this catalog -- the correct
+    # The library lists UNKNOWN from 0.3.23. We still refuse it: the correct
     # "I don't know the variant" encoding is a known category with name=None.
-    assert "UNKNOWN" not in CATEGORIES
+    from vitalforge_weight.models import GARMIN_EXERCISE_CATEGORIES
+
+    assert GARMIN_EXERCISE_CATEGORIES == set(CATEGORIES) - {"UNKNOWN"}
 
 
 def test_ensure_token_dir_leaves_an_existing_parent_mode_alone(tmp_path):
@@ -241,7 +249,7 @@ def test_real_write_path_error_text_classifies(status, code, monkeypatch):
     session = _StubSession(status)
     monkeypatch.setattr(client, "_api_session", session, raising=False)
     monkeypatch.setattr(Client, "get_api_headers", lambda self: {})
-    monkeypatch.setattr(Client, "_refresh_session", lambda self: None)
+    monkeypatch.setattr(Client, "_refresh_session", lambda self, **kwargs: None)
 
     with pytest.raises(GarminConnectConnectionError) as caught:
         client.post("connectapi", "/weight-service/user-weight", json={}, api=True)
@@ -255,4 +263,39 @@ def test_real_write_path_error_text_classifies(status, code, monkeypatch):
     assert response is None or response.status_code == status
     # A 401 takes the refresh-and-retry path: exactly one retry.
     assert session.calls == (2 if status == 401 else 1)
+    assert _error_code(caught.value) == code, repr(caught.value)
+
+
+@pytest.mark.parametrize("refresh_status, code", ((400, "auth_failed"), (503, "auth_failed")))
+def test_refused_refresh_after_401_is_an_auth_failure(refresh_status, code, monkeypatch):
+    """The API answers 401 and the token refresh fails too.
+
+    From 0.3.23 a refusal (400/401/403) raises GarminConnectAuthenticationError
+    straight from the refresh, before any retry; a 5xx keeps the token and
+    retries, ending in the API's own 401. Both must reach ``auth_failed``, the
+    code that evicts the client and asks for a re-link. This runs the library's
+    real refresh code, which the test above replaces. No network I/O.
+    """
+    from garminconnect import GarminConnectAuthenticationError, GarminConnectConnectionError
+    from garminconnect.client import Client
+
+    from shared.garmin_registry_runtime import _error_code
+
+    client = Client()
+    client.di_token = _SYNTHETIC_DI_TOKEN
+    client.di_refresh_token = _SYNTHETIC_DI_REFRESH_TOKEN
+    client.di_client_id = "test-client"
+    session = _StubSession(401)
+    refresh = _StubResponse(refresh_status)
+    refresh.ok = False
+    monkeypatch.setattr(client, "_api_session", session, raising=False)
+    monkeypatch.setattr(client, "_token_expires_soon", lambda: False)
+    monkeypatch.setattr(client, "_di_token_post", lambda *args, **kwargs: refresh)
+
+    refused = refresh_status == 400
+    expected = GarminConnectAuthenticationError if refused else GarminConnectConnectionError
+    with pytest.raises(expected) as caught:
+        client.post("connectapi", "/weight-service/user-weight", json={}, api=True)
+
+    assert session.calls == (1 if refused else 2)
     assert _error_code(caught.value) == code, repr(caught.value)

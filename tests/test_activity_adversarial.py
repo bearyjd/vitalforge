@@ -402,8 +402,8 @@ async def test_unknown_garmin_category_rejected_422(client, fake_garmin_client, 
     has already created the activity.
 
     "UNKNOWN" is called out because D-018 discusses it as a Cadence-side
-    placeholder; it is genuinely not a garminconnect category, so it is a 422
-    here rather than a silently-unmapped exercise. The case variants pin that
+    placeholder. garminconnect lists it as a category from 0.3.23, but it stays
+    a 422 here rather than a silently-unmapped exercise. The case variants pin that
     the membership test is exact: CATEGORIES holds "BENCH_PRESS", and a
     lowercase spelling is a different string, not a near-miss to be repaired.
     """

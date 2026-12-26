@@ -127,7 +127,7 @@ class WeightIn(BaseModel):
         return self
 
 
-# The 47 parent exercise categories garminconnect ships (unchanged 0.3.11 -> 0.3.16). Validated
+# The parent exercise categories garminconnect ships (52 on 0.3.23, besides UNKNOWN). Validated
 # HERE, at the model layer, rather than discovered as a Garmin 400 "Invalid
 # Sub-Category Passed" halfway through a push that has already created the
 # activity. Frozen into a set at import time: CATEGORIES is a plain list in
@@ -136,9 +136,12 @@ class WeightIn(BaseModel):
 # NOTE for a reader coming from Cadence's D-018, which speaks of "the 26
 # confirmed names": that number was how many of the categories Cadence asked
 # about exist here, not a whitelist. The library's own list is the authority,
-# so `UNKNOWN` is rejected (it genuinely is not a category) while the other
-# 21 names Cadence never asked about are accepted.
-GARMIN_EXERCISE_CATEGORIES = frozenset(CATEGORIES)
+# so the names Cadence never asked about are accepted too.
+#
+# `UNKNOWN` is the one exception. 0.3.23 lists it because Garmin accepts it,
+# but it is Cadence's placeholder for an unmapped exercise: letting it through
+# would file that exercise under a meaningless category instead of saying so.
+GARMIN_EXERCISE_CATEGORIES = frozenset(CATEGORIES) - {"UNKNOWN"}
 
 
 class ActivityExerciseIn(BaseModel):
