@@ -24,7 +24,7 @@ GRANDFATHERED: set[str] = set()
 
 MODULES = sorted(
     str(p.relative_to(REPO))
-    for d in ("vitalforge_weight", "vitalforge_dashboard", "shared")
+    for d in ("vitalforge_weight", "vitalforge_dashboard", "vitalforge_connector", "shared")
     for p in (REPO / d).glob("*.py")
 )
 
