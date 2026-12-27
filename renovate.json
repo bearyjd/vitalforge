@@ -10,7 +10,7 @@
     {
       "description": "pyproject.toml pins Python to >=3.12,<3.13 on purpose (CI and both Dockerfiles match); bump this by hand once that ceiling is deliberately raised.",
       "matchDepNames": ["python"],
-      "matchManagers": ["dockerfile", "github-actions"],
+      "matchManagers": ["dockerfile", "github-actions", "pep621"],
       "enabled": false
     },
     {
